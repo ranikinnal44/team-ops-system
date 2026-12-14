@@ -192,6 +192,11 @@ export const taskRoutes: Route[] = [
     },
   },
   {
+    method: 'DELETE',
+    path: '/api/tasks/:id',
+    handler: ({ db, actor, params }) => tasks.deleteTask(db, actor, params.id as string),
+  },
+  {
     method: 'PATCH',
     path: '/api/tasks/:id',
     handler: ({ db, actor, params, body }) =>

@@ -129,6 +129,7 @@ export const api = {
   task: (id) => request('GET', `/api/tasks/${id}`),
   createTask: (payload) => request('POST', '/api/tasks', payload),
   updateTask: (id, payload) => request('PATCH', `/api/tasks/${id}`, payload),
+  deleteTask: (id) => request('DELETE', `/api/tasks/${id}`),
   proposeSchedule: (id, payload) => request('POST', `/api/tasks/${id}/schedule`, payload),
   dayLogs: (id) => request('GET', `/api/tasks/${id}/day-logs`),
   recordDayOutcome: (id, payload) => request('POST', `/api/tasks/${id}/day-logs`, payload),

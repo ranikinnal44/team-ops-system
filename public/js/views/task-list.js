@@ -11,8 +11,110 @@ import { api, session } from '../api.js';
 import { isTaskAssigner } from '../access.js';
 import {
   el, pageHead, select, loading, taskGroup, groupTasks, GROUP_KEYS, visibleTaskColumns,
-  paintSelection, toast,
+  paintSelection, toast, statusBadge, priorityTag, dueLabel, ownerLabel,
 } from '../ui.js';
+
+/**
+ * The board: three columns, like a Planner bucket view. Blocked and Review are
+ * still work in flight, so they sit under In progress with their own badge
+ * rather than getting columns that would mostly stand empty.
+ */
+export const BOARD_COLUMNS = [
+  { key: 'new', label: 'New task', statuses: ['not_started'] },
+  { key: 'progress', label: 'In progress', statuses: ['in_progress', 'blocked', 'review'] },
+  { key: 'done', label: 'Completed', statuses: ['completed'] },
+];
+
+/** One card. The whole card opens the task; the delete icon does not. */
+function boardCard(task, { canDelete, onDeleted }) {
+  const open = () => {
+    location.hash = `#/tasks/${task.id}`;
+  };
+  // Drawn only for the people the server lets delete (Nikunj and Rani). The
+  // server checks again on the request, so hiding it is not the protection.
+  const del = canDelete
+    ? el('button', {
+        class: 'board-del',
+        type: 'button',
+        title: `Delete ${task.ref}`,
+        'aria-label': `Delete task ${task.ref}`,
+        text: '🗑',
+        onclick: async (event) => {
+          event?.stopPropagation?.();
+          const ok = window.confirm(
+            `Delete ${task.ref} “${task.title}”?\n\n` +
+              'This permanently removes the task and all its comments, daily outcomes, ' +
+              'history and dependencies. This cannot be undone.',
+          );
+          if (!ok) return;
+          try {
+            await api.deleteTask(task.id);
+            toast(`Deleted ${task.ref}`);
+            onDeleted();
+          } catch (err) {
+            toast(err.message || 'Could not delete the task', true);
+          }
+        },
+      })
+    : null;
+
+  return el(
+    'div',
+    {
+      class: `board-card s-${task.status}`,
+      role: 'link',
+      tabindex: '0',
+      title: `Open ${task.ref}`,
+      onclick: open,
+      onkeydown: (event) => {
+        if (event?.key === 'Enter') open();
+      },
+    },
+    el(
+      'div',
+      { class: 'board-card-top' },
+      el('span', { class: 'ref', text: task.ref }),
+      task.priority ? priorityTag(task.priority) : null,
+      el('span', { class: 'spacer' }),
+      del,
+    ),
+    el('div', { class: 'board-card-title', text: task.title }),
+    task.status === 'blocked' || task.status === 'review' ? statusBadge(task.status) : null,
+    el(
+      'div',
+      { class: 'board-card-meta' },
+      el('span', { class: task.ownerName ? 'owner' : 'owner none', text: ownerLabel(task.ownerName) }),
+      dueLabel(task),
+    ),
+  );
+}
+
+function board(tasks, opts) {
+  return el(
+    'div',
+    { class: 'board' },
+    BOARD_COLUMNS.map((col) => {
+      const inCol = tasks.filter((t) => col.statuses.includes(t.status));
+      return el(
+        'section',
+        { class: `board-col board-${col.key}` },
+        el(
+          'div',
+          { class: 'board-col-head' },
+          el('span', { class: 'board-col-title', text: col.label }),
+          el('span', { class: 'board-col-count', text: String(inCol.length) }),
+        ),
+        el(
+          'div',
+          { class: 'board-col-body' },
+          inCol.length
+            ? inCol.map((t) => boardCard(t, opts))
+            : el('div', { class: 'board-empty', text: 'Nothing here' }),
+        ),
+      );
+    }),
+  );
+}
 
 const STATUS_OPTIONS = [
   { value: '', label: 'Any status' },
@@ -114,14 +216,39 @@ export async function taskListView(mount, params) {
   };
   let gap = GAP_KEYS.find((key) => params.get(key) === 'true') ?? '';
   let groupBy = params.get('groupBy') ?? 'workstream';
+  // The board is what everyone lands on; the list stays one click away for
+  // grouping and bulk assignment.
+  let view = params.get('view') === 'list' ? 'list' : 'board';
 
   const apply = () => {
     const next = new URLSearchParams();
     for (const [key, value] of Object.entries(filters)) if (value) next.set(key, value);
     if (gap) next.set(gap, 'true');
     if (groupBy !== 'workstream') next.set('groupBy', groupBy);
+    if (view === 'list') next.set('view', 'list');
     location.hash = `#/tasks${next.toString() ? `?${next}` : ''}`;
   };
+
+  const viewToggle = el(
+    'div',
+    { class: 'view-toggle', role: 'group', 'aria-label': 'View' },
+    [
+      ['board', 'Board'],
+      ['list', 'List'],
+    ].map(([key, label]) =>
+      el('button', {
+        type: 'button',
+        class: view === key ? 'view-btn on' : 'view-btn',
+        'aria-pressed': view === key ? 'true' : 'false',
+        text: label,
+        onclick: () => {
+          if (view === key) return;
+          view = key;
+          apply();
+        },
+      }),
+    ),
+  );
 
   const [workstreams, users] = await Promise.all([
     api.workstreams().catch(() => []),
@@ -220,7 +347,10 @@ export async function taskListView(mount, params) {
         class: 'subtle',
         text: `Clear ${activeCount} filter${activeCount === 1 ? '' : 's'}`,
         onclick: () => {
-          location.hash = groupBy === 'workstream' ? '#/tasks' : `#/tasks?groupBy=${groupBy}`;
+          const keep = new URLSearchParams();
+          if (groupBy !== 'workstream') keep.set('groupBy', groupBy);
+          if (view === 'list') keep.set('view', 'list');
+          location.hash = `#/tasks${keep.toString() ? `?${keep}` : ''}`;
         },
       }),
     );
@@ -238,9 +368,11 @@ export async function taskListView(mount, params) {
         el(
           'div',
           { class: 'line primary' },
+          viewToggle,
           search,
-          el('span', { class: 'seg-label', text: 'Group' }),
-          groupSel,
+          // Grouping shapes the list; the board's columns are its grouping.
+          view === 'list' ? el('span', { class: 'seg-label', text: 'Group' }) : null,
+          view === 'list' ? groupSel : null,
           el('span', { class: 'seg-label', text: 'Sort' }),
           sortSel,
         ),
@@ -290,6 +422,21 @@ export async function taskListView(mount, params) {
   if (tasks.length === 0) {
     results.replaceChildren(
       el('div', { class: 'card' }, el('div', { class: 'empty', text: 'No tasks match these filters.' })),
+    );
+    return;
+  }
+
+  if (view === 'board') {
+    results.replaceChildren(
+      el(
+        'div',
+        { class: 'result-head' },
+        el('span', { class: 'n' }, `${tasks.length} task${tasks.length === 1 ? '' : 's'}`),
+      ),
+      board(tasks, {
+        canDelete: session.user?.canDeleteTask === true,
+        onDeleted: () => taskListView(mount, params),
+      }),
     );
     return;
   }

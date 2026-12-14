@@ -5,6 +5,8 @@ import { parseOrThrow } from '../../lib/validate.ts';
 import { bearerToken, clientIp } from '../http.ts';
 import { integrationStatus } from '../../integrations/registry.ts';
 import { config } from '../../config/index.ts';
+import * as userRepo from '../../repositories/user.repo.ts';
+import { isTaskDeleter } from '../../domain/permissions.ts';
 import { loadedDataset } from '../../db/seed.ts';
 import { MIN_PASSCODE_LENGTH, MAX_PASSCODE_LENGTH } from '../../lib/passcode.ts';
 
@@ -66,7 +68,8 @@ export const authRoutes: Route[] = [
       const { session, user } = auth.login(db, input.email, input.passcode, {
         ip: clientIp(req),
       });
-      return { token: session.token, expiresAt: session.expiresAt, user };
+      const canDeleteTask = isTaskDeleter(user.email, config.taskDeleterEmails);
+      return { token: session.token, expiresAt: session.expiresAt, user: { ...user, canDeleteTask } };
     },
   },
   {
@@ -82,6 +85,13 @@ export const authRoutes: Route[] = [
   {
     method: 'GET',
     path: '/api/auth/me',
-    handler: ({ actor }) => actor,
+    handler: ({ db, actor }) => {
+      const user = userRepo.findUserById(db, actor.id);
+      return {
+        ...actor,
+        email: user?.email ?? null,
+        canDeleteTask: isTaskDeleter(user?.email ?? null, config.taskDeleterEmails),
+      };
+    },
   },
 ];

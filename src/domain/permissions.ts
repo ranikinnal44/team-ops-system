@@ -93,6 +93,18 @@ export const seesAllWork = (role: Role): boolean => isTaskAssigner(role);
 export const can = (role: Role, capability: Capability): boolean =>
   CAPABILITIES_BY_ROLE[role].includes(capability);
 
+/**
+ * Whether a person may delete a task.
+ *
+ * Deliberately NOT a role capability: deleting is irreversible, so it is
+ * granted to named individuals (by email) rather than to everyone who holds a
+ * role. The allowlist comes from configuration; this stays a pure check.
+ */
+export const isTaskDeleter = (
+  email: string | null | undefined,
+  allowlist: readonly string[],
+): boolean => !!email && allowlist.includes(email.toLowerCase());
+
 export function assertCan(role: Role, capability: Capability): void {
   if (!can(role, capability)) {
     throw forbidden(`Your role (${role}) is not permitted to perform "${capability}".`);

@@ -48,6 +48,7 @@ import {
   type TaskField,
   seesAllWork,
   isTaskAssigner,
+  isTaskDeleter,
 } from '../domain/permissions.ts';
 import { evaluateTask, attentionScore, type RuleThresholds } from '../domain/exceptions.ts';
 import {
@@ -208,6 +209,26 @@ export type CreateTaskInput = {
   dependencyTaskIds?: readonly string[];
   nextAction?: string | null;
 };
+
+/**
+ * Delete a task outright.
+ *
+ * Guarded by a named allowlist (config.taskDeleterEmails), not a role: deleting
+ * is irreversible, so only the specific people on that list may do it, whatever
+ * their role. The task's children cascade away with it.
+ */
+export function deleteTask(db: Database, actor: Actor, taskId: string): { ok: true; ref: string } {
+  const user = userRepo.findUserById(db, actor.id);
+  if (!isTaskDeleter(user?.email ?? null, config.taskDeleterEmails)) {
+    throw forbidden('You are not permitted to delete tasks.');
+  }
+  const task = taskRepo.findTaskById(db, taskId) ?? taskRepo.findTaskByRef(db, taskId);
+  if (!task) throw notFound('Task');
+  return transaction(db, () => {
+    taskRepo.deleteTask(db, task.id);
+    return { ok: true as const, ref: task.ref };
+  });
+}
 
 export function createTask(
   db: Database,

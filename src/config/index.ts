@@ -28,6 +28,16 @@ function bool(key: string, fallback: boolean): boolean {
   return ['1', 'true', 'yes', 'on'].includes(raw.toLowerCase());
 }
 
+/** A comma-separated list, trimmed and lower-cased, with blanks dropped. */
+function list(key: string, fallback: readonly string[]): string[] {
+  const raw = process.env[key];
+  if (raw === undefined || raw === '') return fallback.map((s) => s.toLowerCase());
+  return raw
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 /**
  * What "W1" means on the calendar. The build timeline is written in relative
  * weeks, so this single value anchors the entire schedule. Unset, it defaults
@@ -77,6 +87,13 @@ export type AppConfig = {
   };
   /** Calendar date that project week W1 starts from. */
   readonly weekAnchor: string;
+  /**
+   * Who may delete a task. Deletion is irreversible and deliberately narrow:
+   * it is NOT a role capability (every Task Assigner would then hold it), but a
+   * named allowlist of email addresses. Override with DELETE_TASK_EMAILS
+   * (comma-separated); defaults to Nikunj and Rani.
+   */
+  readonly taskDeleterEmails: readonly string[];
   readonly integrations: {
     readonly driveEnabled: boolean;
     readonly githubEnabled: boolean;
@@ -111,6 +128,7 @@ export function loadConfig(): AppConfig {
       maxTaskEffortDays: int('MAX_TASK_EFFORT_DAYS', int('MAX_TASK_SPAN_DAYS', 5)),
     },
     weekAnchor: weekAnchor(),
+    taskDeleterEmails: list('DELETE_TASK_EMAILS', ['nikunj@vegam.co', 'rani@vegam.co']),
     integrations: {
       driveEnabled: bool('INTEGRATION_DRIVE_ENABLED', false),
       githubEnabled: bool('INTEGRATION_GITHUB_ENABLED', false),

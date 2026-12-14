@@ -5,7 +5,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { join, normalize, extname, resolve } from 'node:path';
+import { join, normalize, extname, resolve, sep } from 'node:path';
 import type { Database } from '../db/connection.ts';
 import {
   compile, matchRoute, readJsonBody, sendJson, sendError, bearerToken, SECURITY_HEADERS,
@@ -48,7 +48,7 @@ async function serveStatic(pathname: string, res: ServerResponse): Promise<void>
   // Normalise then confirm containment, so `../` cannot escape `public/`.
   const requested = pathname === '/' ? '/index.html' : pathname;
   const candidate = resolve(join(PUBLIC_DIR, normalize(requested)));
-  const target = candidate.startsWith(PUBLIC_DIR + '/') || candidate === PUBLIC_DIR
+  const target = candidate.startsWith(PUBLIC_DIR + sep) || candidate === PUBLIC_DIR
     ? candidate
     : join(PUBLIC_DIR, 'index.html');
 

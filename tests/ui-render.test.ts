@@ -250,14 +250,73 @@ describe('views render against real AutoDock data', () => {
   test('task list renders and survives filters', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams('needsClarification=true'));
+    await views.taskList.taskListView(node, new URLSearchParams('needsClarification=true&view=list'));
     assert.match(node.text(), /task/);
+  });
+
+  test('the tasks page opens on a three-column board: New task, In progress, Completed', async () => {
+    await signIn('rani@example.com');
+    const node = mount();
+    await views.taskList.taskListView(node, new URLSearchParams());
+
+    const cols = findByClass(node, 'board-col');
+    assert.equal(cols.length, 3, 'exactly three columns');
+    const titles = findByClass(node, 'board-col-title').map((t) => t.text());
+    assert.deepEqual(titles, ['New task', 'In progress', 'Completed']);
+    assert.equal(findByClass(node, 'task-trow').length, 0, 'the board replaces the table');
+  });
+
+  test('every task lands in exactly one column, by status', async () => {
+    await signIn('rani@example.com');
+    const node = mount();
+    await views.taskList.taskListView(node, new URLSearchParams());
+
+    const cards = findByClass(node, 'board-card');
+    assert.equal(cards.length, 84, 'no task lost or duplicated');
+    const counts = findByClass(node, 'board-col-count').map((c) => Number(c.text()));
+    assert.equal(counts.reduce((a, b) => a + b, 0), 84, 'column counts add up to the whole');
+
+    const [newCol, progressCol, doneCol] = findByClass(node, 'board-col');
+    const statusesIn = (col: StubElement | undefined): string[] =>
+      col ? findByClass(col, 'board-card').map((c) => c.classList().find((k) => k.startsWith('s-')) ?? '') : [];
+    assert.ok(statusesIn(newCol).every((s) => s === 's-not_started'));
+    assert.ok(
+      statusesIn(progressCol).every((s) => ['s-in_progress', 's-blocked', 's-review'].includes(s)),
+      'blocked and review are work in flight, so they sit under In progress',
+    );
+    assert.ok(statusesIn(doneCol).every((s) => s === 's-completed'));
+  });
+
+  test('the delete icon on a card is drawn only for someone allowed to delete', async () => {
+    await signIn('rani@example.com');
+    const without = mount();
+    await views.taskList.taskListView(without, new URLSearchParams());
+    assert.equal(findByClass(without, 'board-del').length, 0, 'hidden unless the server says so');
+
+    api.session.save(api.session.token, { ...api.session.user, canDeleteTask: true });
+    const allowed = mount();
+    await views.taskList.taskListView(allowed, new URLSearchParams());
+    assert.equal(
+      findByClass(allowed, 'board-del').length,
+      findByClass(allowed, 'board-card').length,
+      'one delete icon per card for an allowed person',
+    );
+  });
+
+  test('the list view is still one click away', async () => {
+    await signIn('rani@example.com');
+    const node = mount();
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
+    assert.equal(findByClass(node, 'board').length, 0);
+    assert.ok(findByClass(node, 'task-trow').length > 0);
+    const on = findByClass(node, 'view-btn').filter((b) => b.classList().includes('on'));
+    assert.equal(on[0]?.text(), 'List');
   });
 
   test('the task list groups by workstream by default', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
 
     const groups = findByClass(node, 'task-group');
     assert.ok(groups.length > 1, 'expected the list to be chunked, not one flat run');
@@ -269,7 +328,7 @@ describe('views render against real AutoDock data', () => {
   test('each group header carries its own counts', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const heads = findByClass(node, 'task-group-head');
     assert.ok(heads.length > 0);
     assert.ok(heads.every((h) => /\d/.test(h.text())), 'a heading without a count is not a summary');
@@ -279,7 +338,7 @@ describe('views render against real AutoDock data', () => {
     await signIn('rani@example.com');
     for (const groupBy of ['owner', 'status', 'milestone', 'none']) {
       const node = mount();
-      await views.taskList.taskListView(node, new URLSearchParams(`groupBy=${groupBy}`));
+      await views.taskList.taskListView(node, new URLSearchParams(`groupBy=${groupBy}&view=list`));
       const rows = findByClass(node, 'task-trow').filter((r) => !r.classList().includes('task-thead'));
       assert.equal(rows.length, 84, `grouping by ${groupBy} changed the task count`);
     }
@@ -288,7 +347,7 @@ describe('views render against real AutoDock data', () => {
   test('grouping by owner drops the owner column, which would repeat', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams('groupBy=owner'));
+    await views.taskList.taskListView(node, new URLSearchParams('groupBy=owner&view=list'));
     const header = findByClass(node, 'task-thead')[0];
     assert.ok(header);
     const labels = header.elements().map((c) => c.text());
@@ -301,7 +360,7 @@ describe('views render against real AutoDock data', () => {
 
     // Nothing in this project has a priority, so the column earns no width.
     const all = mount();
-    await views.taskList.taskListView(all, new URLSearchParams());
+    await views.taskList.taskListView(all, new URLSearchParams('view=list'));
     const allLabels = findByClass(all, 'task-thead')[0]?.elements().map((c) => c.text()) ?? [];
     assert.ok(!allLabels.includes('Priority'), 'a column of 84 dashes tells you nothing');
     // The first header is the blank selection column, which only managers get.
@@ -310,7 +369,7 @@ describe('views render against real AutoDock data', () => {
     // Completed work raises no alert, so that column goes. The deadline column
     // stays: every task carries dates now, including the ones already done.
     const done = mount();
-    await views.taskList.taskListView(done, new URLSearchParams('status=completed'));
+    await views.taskList.taskListView(done, new URLSearchParams('status=completed&view=list'));
     const doneLabels = findByClass(done, 'task-thead')[0]?.elements().map((c) => c.text()) ?? [];
     assert.ok(!doneLabels.includes('Alert'));
     assert.ok(doneLabels.includes('Due'));
@@ -319,7 +378,7 @@ describe('views render against real AutoDock data', () => {
   test('every group shares one column set, so the groups stay aligned', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const headers = findByClass(node, 'task-thead');
     assert.ok(headers.length > 1);
     const first = headers[0]?.elements().map((c) => c.text()).join('|');
@@ -329,7 +388,7 @@ describe('views render against real AutoDock data', () => {
   test('alerts and gaps are separate columns, not one invented word', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const labels = findByClass(node, 'task-thead')[0]?.elements().map((c) => c.text()) ?? [];
     assert.ok(labels.includes('Alert'), 'what is wrong with the work');
     assert.ok(labels.includes('Gaps'), 'what is missing from the record');
@@ -340,7 +399,7 @@ describe('views render against real AutoDock data', () => {
   test('the gaps count reads as words and stays inside the row', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const gaps = findByClass(node, 'cell-gaps').filter((c) => c.text() !== '—');
     assert.ok(gaps.length > 0);
     assert.match(gaps[0]?.text() ?? '', /^\d+ gaps?$/, 'a bare "?6" is not readable');
@@ -354,7 +413,7 @@ describe('views render against real AutoDock data', () => {
   test('a task with open questions is marked on the row, and the row opens it', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams('needsClarification=true'));
+    await views.taskList.taskListView(node, new URLSearchParams('needsClarification=true&view=list'));
     const marked = findByClass(node, 'needs-info');
     assert.ok(marked.length > 0, 'every task in this filter has unanswered questions');
     assert.ok(
@@ -364,7 +423,7 @@ describe('views render against real AutoDock data', () => {
 
     // Tasks the source fully established carry no mark, or it means nothing.
     const all = mount();
-    await views.taskList.taskListView(all, new URLSearchParams());
+    await views.taskList.taskListView(all, new URLSearchParams('view=list'));
     const rows = findByClass(all, 'task-trow').filter((r) => !r.classList().includes('task-thead'));
     assert.ok(
       rows.length > marked.length,
@@ -375,7 +434,7 @@ describe('views render against real AutoDock data', () => {
   test('the legend explains both flag columns, not just the dots', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const text = findByClass(node, 'legend')[0]?.text() ?? '';
     assert.match(text, /Alert = /);
     assert.match(text, /Gaps = /);
@@ -384,7 +443,7 @@ describe('views render against real AutoDock data', () => {
   test('unset values render as a quiet dash, not a repeated phrase', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams('groupBy=none'));
+    await views.taskList.taskListView(node, new URLSearchParams('groupBy=none&view=list'));
     // Scoped to the rows: the same phrases are legitimate filter option labels.
     const rowText = findByClass(node, 'task-trow')
       .filter((r) => !r.classList().includes('task-thead'))
@@ -401,7 +460,7 @@ describe('views render against real AutoDock data', () => {
   test('the project code is not repeated on every row', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams('groupBy=none'));
+    await views.taskList.taskListView(node, new URLSearchParams('groupBy=none&view=list'));
     const rows = findByClass(node, 'task-trow').filter((r) => !r.classList().includes('task-thead'));
     const withCode = rows.filter((r) => r.text().includes('AD · '));
     assert.equal(withCode.length, 0, 'there is one project; its code adds nothing per row');
@@ -410,7 +469,7 @@ describe('views render against real AutoDock data', () => {
   test('only the most severe alert is shown, the rest go in its tooltip', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams('groupBy=none'));
+    await views.taskList.taskListView(node, new URLSearchParams('groupBy=none&view=list'));
     const alerts = findByClass(node, 'cell-alert').filter((c) => c.classList().includes('sig'));
     assert.ok(alerts.length > 0);
     for (const cell of alerts) {
@@ -425,26 +484,26 @@ describe('views render against real AutoDock data', () => {
     // board gets a third for the lenses onto what is waiting on them.
     await signIn('faizan@example.com');
     const asEmployee = mount();
-    await views.taskList.taskListView(asEmployee, new URLSearchParams());
+    await views.taskList.taskListView(asEmployee, new URLSearchParams('view=list'));
     assert.equal(findByClass(asEmployee, 'line').length, 2);
 
     await signIn('rani@example.com');
     const asManager = mount();
-    await views.taskList.taskListView(asManager, new URLSearchParams());
+    await views.taskList.taskListView(asManager, new URLSearchParams('view=list'));
     assert.equal(findByClass(asManager, 'line').length, 3);
   });
 
   test('the review lenses are offered to a reviewer and withheld from an employee', async () => {
     await signIn('rani@example.com');
     const asManager = mount();
-    await views.taskList.taskListView(asManager, new URLSearchParams());
+    await views.taskList.taskListView(asManager, new URLSearchParams('view=list'));
     const labels = findByClass(asManager, 'lens').map((n) => n.text());
     // Only one lens now: dates are nobody's to agree.
     assert.deepEqual(labels, ['Work to sign off']);
 
     await signIn('faizan@example.com');
     const asEmployee = mount();
-    await views.taskList.taskListView(asEmployee, new URLSearchParams());
+    await views.taskList.taskListView(asEmployee, new URLSearchParams('view=list'));
     assert.equal(findByClass(asEmployee, 'lens').length, 0);
   });
 
@@ -454,7 +513,7 @@ describe('views render against real AutoDock data', () => {
     const node = mount();
     await views.taskList.taskListView(
       node,
-      new URLSearchParams(`reviewerId=${me}&status=review`),
+      new URLSearchParams(`reviewerId=${me}&status=review&view=list`),
     );
     const on = findByClass(node, 'lens').filter((n) => n.classList().includes('on'));
     assert.equal(on.length, 1);
@@ -464,7 +523,7 @@ describe('views render against real AutoDock data', () => {
   test('a status legend is present, so the dots are never a guess', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const text = findByClass(node, 'legend')[0]?.text() ?? '';
     for (const label of ['Not started', 'In progress', 'Blocked', 'Review', 'Completed']) {
       assert.match(text, new RegExp(label));
@@ -474,7 +533,7 @@ describe('views render against real AutoDock data', () => {
   test('an employee sees only their own tasks in the table', async () => {
     await signIn('faizan@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams('groupBy=none'));
+    await views.taskList.taskListView(node, new URLSearchParams('groupBy=none&view=list'));
     const rows = findByClass(node, 'task-trow').filter((r) => !r.classList().includes('task-thead'));
     const mine = await api.api.tasks({});
     assert.equal(rows.length, mine.length);
@@ -484,7 +543,7 @@ describe('views render against real AutoDock data', () => {
   test('an empty result set says so rather than rendering an empty table', async () => {
     await signIn('rani@example.com');
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams('search=zzzznomatch'));
+    await views.taskList.taskListView(node, new URLSearchParams('search=zzzznomatch&view=list'));
     assert.match(node.text(), /No tasks match/);
     assert.equal(findByClass(node, 'task-trow').length, 0);
   });
@@ -1081,7 +1140,7 @@ describe('the live Stream 1 project renders', () => {
 
   test('the task list shows the 28 plan tasks under their three phases', async () => {
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const rows = findByClass(node, 'task-trow').filter((r) => !r.classList().includes('task-thead'));
     assert.equal(rows.length, 28);
     const headings = findByClass(node, 'task-group-head').map((h) => h.text());
@@ -1091,7 +1150,7 @@ describe('the live Stream 1 project renders', () => {
 
   test('the owner column shows dashes, because the plan assigns nobody', async () => {
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const labels = findByClass(node, 'task-thead')[0]?.elements().map((c) => c.text()) ?? [];
     assert.ok(labels.includes('Owner'));
     assert.ok(labels.includes('Due'), 'the plan is scheduled, so Due earns its width');
@@ -1127,7 +1186,7 @@ describe('the live Stream 1 project renders', () => {
 
   test('every row reports its gaps, since the whole plan is unassigned', async () => {
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams('groupBy=none'));
+    await views.taskList.taskListView(node, new URLSearchParams('groupBy=none&view=list'));
     const gaps = findByClass(node, 'cell-gaps').filter((c) => c.classList().includes('sig'));
     assert.equal(gaps.length, 28, 'every plan task is missing an owner and a priority');
     assert.ok(gaps.every((g) => /^2 gaps$/.test(g.text())));
@@ -1239,7 +1298,7 @@ describe('bulk assignment', () => {
 
   test('a manager gets a tick box on every row', async () => {
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const boxes = findByClass(node, 'tickbox');
     assert.equal(boxes.length, 28);
     assert.ok(boxes.every((b) => b.getAttribute('aria-checked') === 'false'));
@@ -1249,7 +1308,7 @@ describe('bulk assignment', () => {
     const r = await api.api.login('faizan@example.com', seedPasscode('faizan@example.com'));
     api.session.save(r.token, r.user);
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     assert.equal(findByClass(node, 'tickbox').length, 0);
     assert.equal(findByClass(node, 'bulkbar').length, 0);
     await signIn('rani@example.com');
@@ -1257,7 +1316,7 @@ describe('bulk assignment', () => {
 
   test('the action bar is present but hidden until something is picked', async () => {
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const bar = findByClass(node, 'bulkbar')[0];
     assert.ok(bar);
     assert.equal(bar.getAttribute('hidden'), '');
@@ -1266,7 +1325,7 @@ describe('bulk assignment', () => {
 
   test('ticking a box selects it and reveals the bar', async () => {
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const box = findByClass(node, 'tickbox')[0];
     assert.ok(box);
 
@@ -1281,7 +1340,7 @@ describe('bulk assignment', () => {
 
   test('"select all" takes a whole group in one click', async () => {
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const selectAll = findByClass(node, 'gselect')[0];
     assert.ok(selectAll, 'each group heading needs a select-all');
 
@@ -1325,7 +1384,7 @@ describe('bulk assignment', () => {
 
   test('once owners exist the Priority column comes back on its own', async () => {
     const node = mount();
-    await views.taskList.taskListView(node, new URLSearchParams());
+    await views.taskList.taskListView(node, new URLSearchParams('view=list'));
     const labels = findByClass(node, 'task-thead')[0]?.elements().map((c) => c.text()) ?? [];
     assert.ok(labels.includes('Priority'), 'the column earns its width once anything has one');
   });

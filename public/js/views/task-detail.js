@@ -920,6 +920,34 @@ export async function taskDetailView(mount, params, taskId) {
             : 'Only the owner and supporting members report on a day\u2019s work.'),
   );
 
+  // The delete control is shown only to the named people the server allows
+  // (Nikunj and Rani). The server enforces this again on the request itself;
+  // this flag only decides whether the icon is drawn.
+  const deleteAction = me?.canDeleteTask
+    ? el('button', {
+        class: 'btn task-delete',
+        type: 'button',
+        title: `Delete ${task.ref}`,
+        'aria-label': `Delete task ${task.ref}`,
+        text: '🗑 Delete',
+        onclick: async () => {
+          const ok = window.confirm(
+            `Delete ${task.ref} “${task.title}”?\n\n` +
+              'This permanently removes the task and all its comments, daily outcomes, ' +
+              'history and dependencies. This cannot be undone.',
+          );
+          if (!ok) return;
+          try {
+            await api.deleteTask(task.id);
+            toast(`Deleted ${task.ref}`);
+            location.hash = '#/tasks';
+          } catch (err) {
+            toast(err.message || 'Could not delete the task', true);
+          }
+        },
+      })
+    : null;
+
   mount.replaceChildren(
     pageHead(
       task.title,
@@ -927,7 +955,7 @@ export async function taskDetailView(mount, params, taskId) {
       `${task.ref} · ${[task.projectName, task.workstreamName, task.milestoneName]
         .filter(Boolean)
         .join(' › ')}`,
-      el('a', { class: 'btn', href: '#/tasks', text: '← All tasks' }),
+      [el('a', { class: 'btn', href: '#/tasks', text: '← All tasks' }), deleteAction],
     ),
     el(
       'div',

@@ -420,6 +420,16 @@ export function touchTask(db: Database, taskId: string, at: IsoTimestamp = nowTi
   db.prepare('UPDATE tasks SET last_updated_at = ? WHERE id = ?').run(at, taskId);
 }
 
+/**
+ * Remove a task outright. Its comments, day logs, supporters, dependencies,
+ * history, deadline requests, external links and clarifications all carry
+ * `ON DELETE CASCADE`, so they go with it (foreign keys are enabled on the
+ * connection). Returns the number of rows removed: 0 if nothing matched.
+ */
+export function deleteTask(db: Database, id: string): number {
+  return db.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes as number;
+}
+
 export function findTaskById(db: Database, id: string): TaskWithContext | null {
   const row = db.prepare(`SELECT ${CONTEXT_SELECT} WHERE t.id = ?`).get(id) as
     | (TaskRow & ContextRow)
